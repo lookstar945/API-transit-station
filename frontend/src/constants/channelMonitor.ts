@@ -19,12 +19,8 @@ export const PROVIDER_ZHIPU: Provider = 'zhipu'
 export const PROVIDER_DEEPSEEK: Provider = 'deepseek'
 export const PROVIDER_MINIMAX: Provider = 'minimax'
 export const PROVIDER_OPENCODE_GO: Provider = 'opencode_go'
+export const PROVIDER_OLLAMA_CLOUD: Provider = 'ollama_cloud'
 export const PROVIDER_RUNNINGHUB: Provider = 'runninghub'
-
-export const API_MODE_RUNNINGHUB_LLM: APIMode = 'runninghub_llm'
-export const API_MODE_RUNNINGHUB_AI_APP: APIMode = 'runninghub_ai_app'
-export const API_MODE_RUNNINGHUB_WORKFLOW: APIMode = 'runninghub_workflow'
-export const API_MODE_RUNNINGHUB_COMFYUI: APIMode = 'runninghub_comfyui'
 
 export const DEFAULT_GROK_ENDPOINT = 'https://api.x.ai'
 export const DEFAULT_GROK_MODEL = 'grok-4.5'
@@ -35,7 +31,11 @@ export const DEFAULT_ZHIPU_ENDPOINT = 'https://open.bigmodel.cn'
 export const DEFAULT_DEEPSEEK_ENDPOINT = 'https://api.deepseek.com'
 export const DEFAULT_MINIMAX_ENDPOINT = 'https://api.minimaxi.com'
 export const DEFAULT_OPENCODE_GO_ENDPOINT = 'https://opencode.ai/zen/go/v1'
+// ollama_cloud 官方 OpenAI 兼容端点：探活 adapter 追加 /v1/chat/completions，
+// 与后端 DefaultOllamaCloudBaseURL (https://ollama.com/v1) 同源。
+export const DEFAULT_OLLAMA_CLOUD_ENDPOINT = 'https://ollama.com'
 export const DEFAULT_RUNNINGHUB_ENDPOINT = 'https://www.runninghub.ai'
+export const DEFAULT_RUNNINGHUB_LLM_ENDPOINT = 'https://llm.runninghub.ai'
 
 export const CHECK_MODE_PROBE: CheckMode = 'probe'
 export const CHECK_MODE_QUOTA: CheckMode = 'quota'
@@ -43,6 +43,49 @@ export const CHECK_MODE_QUOTA_PROBE: CheckMode = 'quota_probe'
 
 export const API_MODE_CHAT_COMPLETIONS: APIMode = 'chat_completions'
 export const API_MODE_RESPONSES: APIMode = 'responses'
+export const API_MODE_RUNNINGHUB_LLM: APIMode = 'runninghub_llm'
+export const API_MODE_RUNNINGHUB_AI_APP: APIMode = 'runninghub_ai_app'
+export const API_MODE_RUNNINGHUB_WORKFLOW: APIMode = 'runninghub_workflow'
+export const API_MODE_RUNNINGHUB_COMFYUI: APIMode = 'runninghub_comfyui'
+
+const RUNNINGHUB_TASK_API_MODES: readonly APIMode[] = [
+  API_MODE_RUNNINGHUB_AI_APP,
+  API_MODE_RUNNINGHUB_WORKFLOW,
+  API_MODE_RUNNINGHUB_COMFYUI,
+]
+
+export function isRunningHubTaskAPIMode(mode: APIMode): boolean {
+  return RUNNINGHUB_TASK_API_MODES.includes(mode)
+}
+
+export function normalizeMonitorAPIMode(provider: Provider, mode?: APIMode | null): APIMode {
+  if (provider === PROVIDER_RUNNINGHUB) {
+    return mode && isRunningHubTaskAPIMode(mode) ? mode : API_MODE_RUNNINGHUB_LLM
+  }
+  return provider === PROVIDER_OPENAI && mode === API_MODE_RESPONSES ? mode : API_MODE_CHAT_COMPLETIONS
+}
+
+export const OPENAI_MONITOR_API_MODES: readonly APIMode[] = [API_MODE_CHAT_COMPLETIONS, API_MODE_RESPONSES]
+export const RUNNINGHUB_MONITOR_API_MODES: readonly APIMode[] = [API_MODE_RUNNINGHUB_LLM, ...RUNNINGHUB_TASK_API_MODES]
+
+export function selectableMonitorAPIModes(provider: Provider): readonly APIMode[] {
+  if (provider === PROVIDER_OPENAI) return OPENAI_MONITOR_API_MODES
+  if (provider === PROVIDER_RUNNINGHUB) return RUNNINGHUB_MONITOR_API_MODES
+  return []
+}
+
+const API_MODE_LABEL_KEYS: Record<APIMode, string> = {
+  chat_completions: 'apiModeChatCompletions',
+  responses: 'apiModeResponses',
+  runninghub_llm: 'apiModeRunningHubLLM',
+  runninghub_ai_app: 'apiModeRunningHubAIApp',
+  runninghub_workflow: 'apiModeRunningHubWorkflow',
+  runninghub_comfyui: 'apiModeRunningHubComfyUI',
+}
+
+export function monitorAPIModeLabelKey(mode: APIMode): string {
+  return `admin.channelMonitor.form.${API_MODE_LABEL_KEYS[mode]}`
+}
 
 export const PROVIDERS: readonly Provider[] = [
   PROVIDER_OPENAI,
@@ -55,6 +98,7 @@ export const PROVIDERS: readonly Provider[] = [
   PROVIDER_DEEPSEEK,
   PROVIDER_MINIMAX,
   PROVIDER_OPENCODE_GO,
+  PROVIDER_OLLAMA_CLOUD,
   PROVIDER_RUNNINGHUB,
 ]
 

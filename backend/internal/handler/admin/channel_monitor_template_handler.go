@@ -25,9 +25,10 @@ func NewChannelMonitorRequestTemplateHandler(templateService *service.ChannelMon
 // --- DTO ---
 
 type channelMonitorTemplateCreateRequest struct {
-	Name             string            `json:"name" binding:"required,max=100"`
-	Provider         string            `json:"provider" binding:"required,oneof=openai anthropic gemini grok"`
-	APIMode          string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
+	Name string `json:"name" binding:"required,max=100"`
+	// Provider 为历史短列表；模板按 provider 与监控匹配（应用时校验一致）。
+	Provider         string            `json:"provider" binding:"required,oneof=openai anthropic gemini grok ollama_cloud runninghub"`
+	APIMode          string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses runninghub_llm runninghub_ai_app runninghub_workflow runninghub_comfyui"`
 	Description      string            `json:"description" binding:"max=500"`
 	ExtraHeaders     map[string]string `json:"extra_headers"`
 	BodyOverrideMode string            `json:"body_override_mode" binding:"omitempty,oneof=off merge replace"`
@@ -36,7 +37,7 @@ type channelMonitorTemplateCreateRequest struct {
 
 type channelMonitorTemplateUpdateRequest struct {
 	Name             *string            `json:"name" binding:"omitempty,max=100"`
-	APIMode          *string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses"`
+	APIMode          *string            `json:"api_mode" binding:"omitempty,oneof=chat_completions responses runninghub_llm runninghub_ai_app runninghub_workflow runninghub_comfyui"`
 	Description      *string            `json:"description" binding:"omitempty,max=500"`
 	ExtraHeaders     *map[string]string `json:"extra_headers"`
 	BodyOverrideMode *string            `json:"body_override_mode" binding:"omitempty,oneof=off merge replace"`

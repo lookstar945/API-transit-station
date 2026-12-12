@@ -9,22 +9,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Explicit expectations preserve platform ordering and capability boundaries, including RunningHub.
+// 以下为重构前各处手写的平台列表 / switch，作为平台清单派生结果的等价基准；
+// 重构后新登记的平台（Command Code、Cline）按同类平台（OpenCode）的位置补入；
+// Ollama Cloud 按其合并前的手写实现补入。
 var (
 	expectedAllPlatforms = []string{
 		PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformGrok,
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe,
 		PlatformCommandCode,
-		PlatformCline, PlatformRunningHub,
+		PlatformCline,
+		PlatformOllamaCloud,
+		PlatformRunningHub,
 	}
 	expectedSchedulerSnapshotPlatforms = []string{
 		PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformAntigravity, PlatformGrok,
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe,
 		PlatformCommandCode,
-		PlatformCline, PlatformRunningHub,
+		PlatformCline,
+		PlatformOllamaCloud,
+		PlatformRunningHub,
 	}
 	expectedCompositeMatchingPlatforms = expectedSchedulerSnapshotPlatforms
-	expectedMultiProtocolProviders     = []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformCommandCode, PlatformCline, PlatformRunningHub}
+	expectedMultiProtocolProviders     = []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformCommandCode, PlatformCline, PlatformOllamaCloud, PlatformRunningHub}
 	platformProbeValues                = append(append([]string{}, expectedAllPlatforms...), PlatformComposite, "", "moonshot", "Kimi", "openai ", "glm", "bogus")
 	platformProbeAccountTypes          = []string{AccountTypeAPIKey, AccountTypeOAuth, AccountTypeSetupToken, AccountTypeUpstream, ""}
 )
@@ -38,12 +44,12 @@ func expectedIsCNProvider(platform string) bool {
 }
 
 func expectedIsOpenAICompatible(platform string) bool {
-	return platform == PlatformOpenAI || platform == PlatformGrok || expectedIsCNProvider(platform) || platform == PlatformOpenCodeGo || platform == PlatformCommandCode || platform == PlatformCline || platform == PlatformRunningHub
+	return platform == PlatformOpenAI || platform == PlatformGrok || expectedIsCNProvider(platform) || platform == PlatformOpenCodeGo || platform == PlatformCommandCode || platform == PlatformCline || platform == PlatformOllamaCloud || platform == PlatformRunningHub
 }
 
 func expectedNormalizeOpenAICompatiblePlatform(platform string) string {
 	switch platform {
-	case PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformCommandCode, PlatformCline, PlatformRunningHub:
+	case PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformCommandCode, PlatformCline, PlatformOllamaCloud, PlatformRunningHub:
 		return platform
 	}
 	return PlatformOpenAI
@@ -56,7 +62,7 @@ func expectedIsUpstreamBillingProbeIdentity(platform, accountType string) bool {
 	switch platform {
 	case PlatformOpenAI, PlatformAnthropic, PlatformGemini, PlatformAntigravity, PlatformGrok,
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo,
-		PlatformTypeSafe, PlatformCommandCode, PlatformCline, PlatformRunningHub:
+		PlatformTypeSafe, PlatformCommandCode, PlatformCline, PlatformOllamaCloud, PlatformRunningHub:
 		return true
 	}
 	return false
@@ -64,7 +70,7 @@ func expectedIsUpstreamBillingProbeIdentity(platform, accountType string) bool {
 
 func expectedIsHeaderOverrideEligible(platform, accountType string) bool {
 	switch platform {
-	case PlatformAnthropic, PlatformOpenAI, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformCommandCode, PlatformCline, PlatformRunningHub:
+	case PlatformAnthropic, PlatformOpenAI, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformCommandCode, PlatformCline, PlatformOllamaCloud, PlatformRunningHub:
 		return accountType == AccountTypeAPIKey
 	case PlatformGrok:
 		return accountType == AccountTypeAPIKey || accountType == AccountTypeOAuth
@@ -126,9 +132,12 @@ func TestProviderProfilesUseOpenAIGateway(t *testing.T) {
 func TestProviderProfileAccountPredicatesMatchContract(t *testing.T) {
 	for _, platform := range platformProbeValues {
 		account := &Account{Platform: platform, Type: AccountTypeAPIKey}
-		// Cline 只有 Chat Completions 一个端点，按入站协议分流（其余入站转换）。
-		require.Equal(t, expectedIsCNProvider(platform) || platform == PlatformCline || platform == PlatformRunningHub, account.RoutesProtocolByInbound(), platform)
-		require.Equal(t, expectedIsCNProvider(platform) || platform == PlatformOpenCodeGo || platform == PlatformCommandCode || platform == PlatformCline || platform == PlatformRunningHub, account.IsMultiProtocolAPIKey(), platform)
+		// Cline 只有 Chat Completions 一个端点，按入站协议分流（其余入站转换）；Ollama Cloud
+		// 合并前的手写判断与国产厂商并列（三协议原生端点，按入站协议分流）。
+		// RunningHub 的 LLM 配置也按入站协议分流。
+		routesByInbound := expectedIsCNProvider(platform) || platform == PlatformCline || platform == PlatformOllamaCloud || platform == PlatformRunningHub
+		require.Equal(t, routesByInbound, account.RoutesProtocolByInbound(), platform)
+		require.Equal(t, routesByInbound || platform == PlatformOpenCodeGo || platform == PlatformCommandCode, account.IsMultiProtocolAPIKey(), platform)
 	}
 	var nilAccount *Account
 	require.False(t, nilAccount.RoutesProtocolByInbound())

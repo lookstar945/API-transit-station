@@ -13,7 +13,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'deploy/managed-updater'))
 from release_protocol import (GitHub, GitHubError, MANIFEST_NAME, validate_manifest,
-                              version_tuple, archive_configuration, validate_loaded_image)
+                              version_tuple, archive_configuration, validate_loaded_image,
+                              manifest_repository)
 
 OFFICIAL = 'Wei-Shaw/sub2api'
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY', '')
@@ -24,7 +25,6 @@ REVIEWED_NEW_SQL = {
     'backend/migrations/251_group_usage_rollup_nonblocking_build.sql':
         'da504646104cec14aa7bcf5a0af6f06f5cd40883459379ae915db27c1d4cec8b',
 }
-
 
 def git(*args, check=True, data=None):
     result = subprocess.run(['git', *args], cwd=ROOT, input=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -173,7 +173,7 @@ def publish(args):
     with artifact.open('rb') as stream:
         while chunk := stream.read(1024 * 1024):
             checksum.update(chunk)
-    manifest = {'schema_version': 1, 'repository': REPOSITORY, 'tag': metadata['tag'],
+    manifest = {'schema_version': 1, 'repository': manifest_repository(REPOSITORY), 'tag': metadata['tag'],
         'version': metadata['version'], 'commit': metadata['commit'], 'official_commit': metadata['official_commit'],
         'built_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
         'artifacts': {platform: {'name': name, 'sha256': checksum.hexdigest(),

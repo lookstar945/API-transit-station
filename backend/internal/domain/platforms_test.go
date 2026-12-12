@@ -6,31 +6,38 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Explicit contract expectations cover the current platform registry and ordering.
+// 重构前各处手写的平台列表，作为平台清单派生结果的等价基准；重构后新登记的平台
+// （Command Code、Cline、Ollama Cloud）按同类平台（OpenCode）的位置补入。
 var (
 	expectedDisplayOrder = []string{
 		PlatformAnthropic, PlatformOpenAI, PlatformGemini, PlatformAntigravity, PlatformGrok,
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe,
 		PlatformCommandCode,
-		PlatformCline, PlatformRunningHub,
+		PlatformCline,
+		PlatformOllamaCloud,
+		PlatformRunningHub,
 	}
 	expectedCompositePrecedence = []string{
 		PlatformAnthropic, PlatformGemini, PlatformOpenAI, PlatformAntigravity, PlatformGrok,
 		PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo, PlatformTypeSafe,
 		PlatformCommandCode,
-		PlatformCline, PlatformRunningHub,
+		PlatformCline,
+		PlatformOllamaCloud,
+		PlatformRunningHub,
 	}
 	expectedOpenAIGateway = []string{
 		PlatformOpenAI, PlatformGrok, PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax, PlatformOpenCodeGo,
 		PlatformCommandCode,
-		PlatformCline, PlatformRunningHub,
+		PlatformCline,
+		PlatformOllamaCloud,
+		PlatformRunningHub,
 	}
 	expectedCNProviders       = []string{PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax}
 	expectedLiteLLMByPlatform = map[string]string{
 		PlatformAnthropic: "anthropic", PlatformOpenAI: "openai", PlatformGemini: "gemini",
 		PlatformAntigravity: "anthropic", PlatformGrok: "xai", PlatformKimi: "moonshot",
 		PlatformZhipu: "zhipu", PlatformDeepseek: "deepseek", PlatformMiniMax: "minimax",
-		PlatformOpenCodeGo: "opencode-go", PlatformTypeSafe: "typesafe", PlatformCommandCode: "", PlatformCline: "", PlatformRunningHub: "",
+		PlatformOpenCodeGo: "opencode-go", PlatformTypeSafe: "typesafe", PlatformCommandCode: "", PlatformCline: "", PlatformOllamaCloud: "", PlatformRunningHub: "",
 	}
 )
 

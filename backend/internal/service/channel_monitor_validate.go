@@ -23,6 +23,7 @@ var monitorProviders = map[string]struct{}{
 	MonitorProviderZhipu:       {},
 	MonitorProviderDeepseek:    {},
 	MonitorProviderMiniMax:     {},
+	MonitorProviderOllamaCloud: {},
 	MonitorProviderRunningHub:  {},
 }
 
@@ -31,15 +32,17 @@ var monitorProviders = map[string]struct{}{
 //
 //nolint:gochecknoglobals // 静态查表，初始化后不变。
 var probeCapableProviders = map[string]struct{}{
-	MonitorProviderOpenAI:     {},
-	MonitorProviderAnthropic:  {},
-	MonitorProviderGemini:     {},
-	MonitorProviderGrok:       {},
-	MonitorProviderKimi:       {},
-	MonitorProviderZhipu:      {},
-	MonitorProviderDeepseek:   {},
-	MonitorProviderMiniMax:    {},
-	MonitorProviderRunningHub: {},
+	MonitorProviderOpenAI:    {},
+	MonitorProviderAnthropic: {},
+	MonitorProviderGemini:    {},
+	MonitorProviderGrok:      {},
+	MonitorProviderKimi:      {},
+	MonitorProviderZhipu:     {},
+	MonitorProviderDeepseek:  {},
+	MonitorProviderMiniMax:   {},
+	// ollama_cloud 官方提供 OpenAI 兼容 /v1/chat/completions，可真实探活。
+	MonitorProviderOllamaCloud: {},
+	MonitorProviderRunningHub:  {},
 }
 
 // validateProvider 校验 provider 字符串。
@@ -229,6 +232,11 @@ func normalizeMonitorPrimaryModel(provider, checkMode, model string) string {
 func monitorAccountQuotaCapability(account *Account) error {
 	switch account.Platform {
 	case PlatformOpenCodeGo:
+		return nil
+	case PlatformOllamaCloud:
+		if ollamaCloudUsageEligibilityReason(account) != "" {
+			return ErrChannelMonitorAccountNotSupportable
+		}
 		return nil
 	case PlatformKimi, PlatformZhipu, PlatformDeepseek, PlatformMiniMax:
 		if account.IsCodingPlan() {

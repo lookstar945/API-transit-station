@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import runpy
 from pathlib import Path
 import sys
 import tempfile
@@ -13,7 +14,7 @@ import urllib.request
 
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
-from release_protocol import GitHub, SafeRedirect, validate_manifest, archive_configuration, validate_loaded_image
+from release_protocol import GitHub, SafeRedirect, validate_manifest, archive_configuration, validate_loaded_image, manifest_repository
 
 REPOSITORY = 'example/gateway'
 COMMIT = 'a' * 40
@@ -37,6 +38,25 @@ def load_server():
     with patch.object(Path, 'read_text', content):
         spec.loader.exec_module(module)
     return module
+
+
+class MigrationReviewTests(unittest.TestCase):
+    def test_review_is_bound_to_exact_content_and_new_files(self):
+        tool = SOURCE.parents[1] / 'tools/prepare-managed-release.py'
+        globals_ = runpy.run_path(str(tool))['check_migrations'].__globals__
+        path = 'backend/migrations/example.sql'
+        sql = b'ALTER TABLE example DROP CONSTRAINT example_check;'
+        git = Mock(return_value=(0, 'A\t' + path))
+        with patch.dict(globals_, {'git': git, 'REVIEWED_NEW_SQL': {path: hashlib.sha256(sql).hexdigest()}}), \
+                patch('subprocess.check_output', return_value=sql) as show:
+            globals_['check_migrations']('old', 'new')
+            show.return_value = sql + b'\nDELETE FROM example;'
+            with self.assertRaisesRegex(RuntimeError, 'Data-changing migration requires review'):
+                globals_['check_migrations']('old', 'new')
+            git.return_value = (0, 'M\t' + path)
+            show.return_value = sql
+            with self.assertRaisesRegex(RuntimeError, 'Existing database migration changed'):
+                globals_['check_migrations']('old', 'new')
 
 
 class ReleaseContractTests(unittest.TestCase):
@@ -74,6 +94,19 @@ class ReleaseContractTests(unittest.TestCase):
 
     def test_complete_repository_owned_release_is_accepted(self):
         self.assertEqual(validate_manifest(manifest(), REPOSITORY)['commit'], COMMIT)
+
+    def test_repository_rename_preserves_installed_updater_compatibility(self):
+        old = 'sd945656252-gif/API-transit-station'
+        current = 'lookstar945/API-transit-station'
+        self.assertEqual(manifest_repository(current), old)
+        self.assertEqual(manifest_repository(REPOSITORY), REPOSITORY)
+        for publisher in (old, current):
+            for consumer in (old, current):
+                with self.subTest(publisher=publisher, consumer=consumer):
+                    data = {**manifest(), 'repository': publisher}
+                    self.assertEqual(validate_manifest(data, consumer), data)
+        with self.assertRaisesRegex(ValueError, 'configured repository'):
+            validate_manifest({**manifest(), 'repository': old}, REPOSITORY)
 
     def test_wrong_repository_and_unbound_tags_are_rejected(self):
         with self.assertRaises(ValueError):

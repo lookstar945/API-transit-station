@@ -10,6 +10,14 @@ import urllib.request
 
 MANIFEST_NAME = 'managed-release.json'
 RELEASE_PATTERN = r'managed-v\d+\.\d+\.\d+-[0-9a-f]{12}'
+LEGACY_REPOSITORY = 'sd945656252-gif/API-transit-station'
+CURRENT_REPOSITORY = 'lookstar945/API-transit-station'
+
+
+def manifest_repository(repository):
+    # GitHub redirects the former owner to the same repository. Keep the old
+    # manifest identity on new builds so already installed updaters accept them.
+    return LEGACY_REPOSITORY if repository == CURRENT_REPOSITORY else repository
 
 
 def version_tuple(value):
@@ -19,7 +27,9 @@ def version_tuple(value):
 
 
 def validate_manifest(data, repository, release_tag=None):
-    if not isinstance(data, dict) or data.get('schema_version') != 1 or data.get('repository') != repository:
+    if (not isinstance(data, dict) or data.get('schema_version') != 1 or
+            not isinstance(data.get('repository'), str) or
+            manifest_repository(data['repository']) != manifest_repository(repository)):
         raise ValueError('Release manifest does not belong to the configured repository')
     commit = data.get('commit', '')
     if not re.fullmatch(r'[0-9a-f]{40}', commit) or not re.fullmatch(r'[0-9a-f]{40}', data.get('official_commit', '')):
