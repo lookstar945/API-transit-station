@@ -9,6 +9,7 @@
     <div v-if="release && release.preparation.state !== 'ready'" class="rounded-lg bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-900/20 dark:text-amber-300">
       {{ t(`managedUpdates.preparation.${release.preparation.state}`) }}
       <span v-if="release.preparation.official_version"> · {{ t('managedUpdates.officialCore') }} v{{ release.preparation.official_version }}</span>
+      <p v-if="failureReason" class="mt-1 whitespace-normal">{{ failureReason }}</p>
       <a v-if="release.preparation.url" :href="release.preparation.url" target="_blank" rel="noopener noreferrer" class="mt-1 block underline">{{ t('managedUpdates.viewBuild') }}</a>
     </div>
     <div v-if="active || job?.state === 'succeeded'" class="rounded-lg bg-blue-50 p-3 text-xs text-blue-700 dark:bg-blue-900/20 dark:text-blue-300">
@@ -31,9 +32,22 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getUpdateStatus, performUpdate, type ManagedUpdateJob, type ManagedReleaseInfo } from '@/api/admin/system'
 
-defineProps<{ hasUpdate: boolean; release?: ManagedReleaseInfo | null }>()
+const props = defineProps<{ hasUpdate: boolean; release?: ManagedReleaseInfo | null }>()
 const emit = defineEmits<{ updated: [] }>()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const reasons = new Map([
+  ['setup', { zh: 'GitHub 未能准备好构建环境。', en: 'GitHub could not set up the build environment.' }],
+  ['verify', { zh: '发布和部署前的自动检查未通过。', en: 'Automated release and deployment checks failed.' }],
+  ['sync', { zh: '同步官方版本并保留本站定制功能时失败。', en: 'The official release could not be integrated with local customizations.' }],
+  ['build', { zh: '新版未通过前端检查或 Docker 镜像构建。', en: 'The new version failed frontend checks or the Docker image build.' }],
+  ['publish', { zh: '发布源码和 Docker 镜像时失败。', en: 'Publishing the source and Docker image failed.' }]
+])
+const failureReason = computed(() => {
+  const preparation = props.release?.preparation
+  if (preparation?.state !== 'failed' || !preparation.failed_step) return ''
+  const reason = reasons.get(preparation.failed_step)
+  return reason ? (locale.value.startsWith('zh') ? reason.zh : reason.en) : ''
+})
 const job = ref<ManagedUpdateJob | null>(null)
 const starting = ref(false)
 const requestError = ref('')

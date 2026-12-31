@@ -8,9 +8,12 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tempfile
+import time
+import urllib.error
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+from managed_migrations import safe_check_expansion
 sys.path.insert(0, str(ROOT / 'deploy/managed-updater'))
 from release_protocol import (GitHub, GitHubError, MANIFEST_NAME, validate_manifest,
                               version_tuple, archive_configuration, validate_loaded_image,
@@ -18,7 +21,28 @@ from release_protocol import (GitHub, GitHubError, MANIFEST_NAME, validate_manif
 
 OFFICIAL = 'Wei-Shaw/sub2api'
 REPOSITORY = os.environ.get('GITHUB_REPOSITORY', '')
-API = GitHub(os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN', ''))
+def retry_read(operation):
+    for attempt in range(3):
+        try:
+            return operation()
+        except GitHubError as error:
+            if error.status not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                raise
+        except (TimeoutError, ConnectionError, urllib.error.URLError):
+            if attempt == 2:
+                raise
+        time.sleep(2 ** (attempt + 1))
+
+
+class ReleaseGitHub(GitHub):
+    def json(self, path, method='GET', payload=None):
+        request = super().json
+        if method != 'GET':  # Never replay a possibly successful write.
+            return request(path, method, payload)
+        return retry_read(lambda: request(path))
+
+
+API = ReleaseGitHub(os.environ.get('GH_TOKEN') or os.environ.get('GITHUB_TOKEN', ''))
 REVIEWED_NEW_SQL = {
     # v0.2.23: adds nullable/defaulted columns and replaces rollup functions.
     # UPDATE/DELETE are inside function bodies; no existing rows are rewritten at migration time.
@@ -46,6 +70,7 @@ def contracts():
 def check_migrations(baseline, target):
     changes = git('diff', '--no-renames', '--name-status', baseline, target, '--',
                   ':(glob)backend/migrations/*.sql')[1]
+    expanded = False
     for line in changes.splitlines():
         change, path = line.split('\t', 1)
         if change != 'A':
@@ -53,9 +78,29 @@ def check_migrations(baseline, target):
         raw = subprocess.check_output(['git', 'show', f'{target}:{path}'], cwd=ROOT)
         if hashlib.sha256(raw).hexdigest() == REVIEWED_NEW_SQL.get(path):
             continue
-        sql = re.sub(r'/\*.*?\*/|--[^\n]*', '', raw.decode('utf-8'), flags=re.S)
+        if not expanded and safe_check_expansion(path, raw, baseline, ROOT):
+            expanded = True
+            print('Verified wider image size CHECK with video exemptions: ' + path)
+            continue
+        sql = re.sub(r'/\*.*?\*/|--[^\r\n]*', '', raw.decode('utf-8'), flags=re.S)
         if re.search(r'\b(DROP|TRUNCATE|DELETE|UPDATE|RENAME)\b|\bALTER\s+COLUMN\b', sql, re.I):
             raise RuntimeError('Data-changing migration requires review: ' + path)
+
+
+def merge_official(baseline, target):
+    # Git already combines disjoint changes. Never splice competing logic
+    # together using --theirs or --union: both can produce broken programs.
+    patch = subprocess.check_output(['git', 'diff', '--binary', '--full-index', baseline, target,
+                                     '--', '.', ':(exclude).github/workflows/**'], cwd=ROOT)
+    if not patch:
+        return
+    code, output = git('apply', '--3way', '--index', '--whitespace=nowarn', '-', data=patch, check=False)
+    conflicts = git('diff', '--name-only', '--diff-filter=U')[1].splitlines()
+    if conflicts:
+        raise RuntimeError('Resolve overlapping custom and upstream changes before building: '
+                           + ', '.join(conflicts))
+    if code:
+        raise RuntimeError('Official changes could not be applied: ' + output[-1200:])
 
 
 def sync_official(release):
@@ -76,38 +121,25 @@ def sync_official(release):
         raise RuntimeError('Official tag does not identify a commit')
     if baseline == target:
         return baseline
-    status = API.json(f'repos/{OFFICIAL}/compare/{baseline}...{target}').get('status')
+    status = API.json(f'repos/{OFFICIAL}/compare/{baseline}...{target}?per_page=1').get('status')
     if status == 'behind':
-        return baseline
+        raise RuntimeError('Official release is older than the synchronized source; refusing to relabel it')
     if status != 'ahead':
         raise RuntimeError('Official baseline diverged; integration review is required')
     for ref_sha in (baseline, target):
-        git('fetch', '--depth=1', '--no-tags', f'https://github.com/{OFFICIAL}.git', ref_sha)
+        if git('cat-file', '-e', ref_sha + '^{commit}', check=False)[0]:
+            for attempt in range(3):
+                code, message = git('fetch', '--depth=1', '--no-tags', f'https://github.com/{OFFICIAL}.git', ref_sha, check=False)
+                if not code:
+                    break
+                if attempt == 2:
+                    raise RuntimeError('Official fetch failed: ' + message[-800:])
+                time.sleep(2 ** (attempt + 1))
     check_migrations(baseline, target)
-    patch = subprocess.check_output(['git', 'diff', '--binary', baseline, target, '--', '.',
-                                     ':(exclude).github/workflows/**'], cwd=ROOT)
-    code, output = git('apply', '--3way', '--index', '--whitespace=nowarn', '-', data=patch, check=False)
-    conflicts = git('diff', '--name-only', '--diff-filter=U')[1].splitlines()
-    if code and not conflicts:
-        raise RuntimeError('Official changes could not be applied: ' + output[-1200:])
-    with tempfile.TemporaryDirectory(prefix='sub2api-merge-') as temporary:
-        for path in conflicts:
-            stages = git('ls-files', '-u', '--', path)[1]
-            if not all(f' {stage}\t' in stages for stage in (1, 2, 3)):
-                raise RuntimeError('Add/delete conflict requires repair: ' + path)
-            files = []
-            for stage in (2, 1, 3):
-                file = Path(temporary) / str(stage)
-                file.write_bytes(subprocess.check_output(['git', 'show', f':{stage}:{path}'], cwd=ROOT))
-                files.append(str(file))
-            merged = subprocess.run(['git', 'merge-file', '--theirs', '-p', *files], stdout=subprocess.PIPE)
-            if merged.returncode or b'\0' in merged.stdout:
-                raise RuntimeError('Binary or unresolved conflict requires repair: ' + path)
-            (ROOT / path).write_bytes(merged.stdout)
-            git('add', '--', path)
+    merge_official(baseline, target)
     contracts()
-    (ROOT / '.upstream-ref').write_text(target + '\n', encoding='utf-8')
-    git('add', '-A')
+    (ROOT / '.upstream-ref').write_bytes((target + '\n').encode('ascii'))
+    git('add', '--', '.upstream-ref')
     git('commit', '-m', f'chore: sync official {tag}, preserve custom integrations')
     return target
 
@@ -147,17 +179,18 @@ def prepare():
             API.json(f'repos/{REPOSITORY}/releases/{existing["id"]}', 'PATCH', {'make_latest': 'true'})
         output(publish=False)
         return
-    git('push', 'origin', f'HEAD:refs/heads/managed/candidate-{revision[:12]}')
     path = Path(os.environ['RUNNER_TEMP']) / 'managed-source.json'
     path.write_text(json.dumps({'base': base, 'commit': revision, 'version': version, 'tag': tag,
         'official_commit': official_sha, 'official_tag': official['tag_name'],
         'notes': official.get('body', '')}, ensure_ascii=False), encoding='utf-8')
-    output(publish=True, revision=revision, version=version, tag=tag,
+    output(publish=True, revision=revision, version=version, tag=tag, tree=git('rev-parse', 'HEAD^{tree}')[1],
            image=f'sub2api-managed:{revision}', metadata=str(path))
 
 
 def publish(args):
     metadata = json.loads(Path(args.metadata).read_text(encoding='utf-8'))
+    if git('rev-parse', 'HEAD')[1] != metadata['commit']:
+        raise RuntimeError('Prepared checkout changed during the build')
     archive = Path(args.archive)
     image = f'sub2api-managed:{metadata["commit"]}'
     details = json.loads(subprocess.check_output(['docker', 'image', 'inspect', image]))[0]
@@ -181,6 +214,7 @@ def publish(args):
     validate_manifest(manifest, REPOSITORY)
     manifest_path = artifact.with_name(MANIFEST_NAME)
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    git('push', 'origin', f'HEAD:refs/heads/managed/candidate-{metadata["commit"][:12]}')
     try:
         release = API.json(f'repos/{REPOSITORY}/releases/tags/{metadata["tag"]}')
     except GitHubError as error:
@@ -198,11 +232,11 @@ def publish(args):
     git('fetch', '--no-tags', 'origin', 'main')
     if git('rev-parse', 'origin/main')[1] != metadata['base']:
         raise RuntimeError('GitHub main changed during the build; draft remains unpublished. Retry the workflow.')
-    git('push', 'origin', 'HEAD:refs/heads/main')
     uploaded = API.json(f'repos/{REPOSITORY}/releases/{release["id"]}')
     assets = {a['name']: a for a in uploaded['assets'] if a.get('state') == 'uploaded'}
     if assets.get(name, {}).get('size') != artifact.stat().st_size or MANIFEST_NAME not in assets:
         raise RuntimeError('Release assets were not completely uploaded')
+    git('push', 'origin', 'HEAD:refs/heads/main')
     API.json(f'repos/{REPOSITORY}/releases/{release["id"]}', 'PATCH', {'draft': False, 'make_latest': 'true'})
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
         stream.write(f'Published `{metadata["tag"]}` with SHA-256 verified Docker image. All configured deployments can discover it.\n')

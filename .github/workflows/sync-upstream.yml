@@ -18,9 +18,6 @@ jobs:
   prepare-release:
     runs-on: ubuntu-latest
     timeout-minutes: 50
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,7 +30,62 @@ jobs:
         run: python -m unittest discover -s deploy/managed-updater/tests -v
       - name: Synchronize official stable release and preserve custom integrations
         id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: python tools/prepare-managed-release.py prepare
+      - name: Verify merged release contracts
+        if: steps.source.outputs.publish == 'true'
+        run: python -B -m unittest discover -s deploy/managed-updater/tests -v
+      - name: Look up previous compiler failure
+        id: failed
+        if: steps.source.outputs.publish == 'true' && github.event_name == 'schedule'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/managed-compiler-failure
+          key: managed-compiler-v1-${{ steps.source.outputs.tree }}
+      - name: Stop repeated build of unchanged failing source
+        if: steps.failed.outputs.cache-hit == 'true'
+        run: |
+          echo '::error::This exact source tree failed the frontend checks. Repair the indicated code or run manually to retry.'
+          cat "$RUNNER_TEMP/managed-compiler-failure" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - uses: pnpm/action-setup@v6
+        if: steps.source.outputs.publish == 'true'
+        with:
+          version: 9
+          run_install: false
+      - uses: actions/setup-node@v6
+        if: steps.source.outputs.publish == 'true'
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Install locked frontend dependencies
+        if: steps.source.outputs.publish == 'true'
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile --prefer-offline --fetch-retries=3
+      - name: Check frontend types and managed update behavior
+        if: steps.source.outputs.publish == 'true'
+        id: frontend
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -eo pipefail
+          pnpm exec vue-tsc --noEmit 2>&1 | tee "$RUNNER_TEMP/managed-typecheck.log"
+          pnpm exec vitest run src/composables/__tests__/useVersionPolling.spec.ts src/components/common/__tests__/ManagedUpdatePanel.spec.ts
+      - name: Identify deterministic compiler errors
+        id: classify
+        if: failure() && steps.frontend.outcome == 'failure'
+        run: |
+          if grep -Eq 'error TS[0-9]+:' "$RUNNER_TEMP/managed-typecheck.log"; then
+            echo "[Compiler diagnostics]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)" > "$RUNNER_TEMP/managed-compiler-failure"
+            echo 'deterministic=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@v4
+        if: failure() && steps.classify.outputs.deterministic == 'true'
+        with:
+          path: ${{ runner.temp }}/managed-compiler-failure
+          key: managed-compiler-v1-${{ steps.source.outputs.tree }}
       - name: Set up Docker Buildx
         if: steps.source.outputs.publish == 'true'
         uses: docker/setup-buildx-action@v3
@@ -55,10 +107,11 @@ jobs:
             GOPROXY=https://proxy.golang.org,direct
             GOSUMDB=sum.golang.org
           cache-from: type=gha,scope=managed-stable
-          cache-to: type=gha,mode=max,scope=managed-stable
+          cache-to: type=gha,mode=max,scope=managed-stable,ignore-error=true
       - name: Publish complete source and Docker image as one managed release
         if: steps.source.outputs.publish == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           SOURCE_METADATA: ${{ steps.source.outputs.metadata }}
         shell: bash
         run: |

@@ -121,7 +121,7 @@ class GitHub:
         self.token = token
         self.opener = urllib.request.build_opener(SafeRedirect())
 
-    def open(self, path, accept='application/vnd.github+json', method='GET', payload=None):
+    def open(self, path, accept='application/vnd.github+json', method='GET', payload=None, *, timeout=60):
         segments = urllib.parse.unquote(path.split('?', 1)[0]).split('/')
         if not path.startswith('repos/') or any(part in ('.', '..') for part in segments):
             raise ValueError('Invalid GitHub API resource')
@@ -134,12 +134,12 @@ class GitHub:
             headers['Content-Type'] = 'application/json'
         try:
             return self.opener.open(urllib.request.Request('https://api.github.com/' + path,
-                data=body, headers=headers, method=method), timeout=60)
+                data=body, headers=headers, method=method), timeout=timeout)
         except urllib.error.HTTPError as error:
             raise GitHubError(error.code) from None
 
-    def json(self, path, method='GET', payload=None):
-        with self.open(path, method=method, payload=payload) as response:
+    def json(self, path, method='GET', payload=None, *, timeout=60):
+        with self.open(path, method=method, payload=payload, timeout=timeout) as response:
             raw = response.read(4_000_001)
         if len(raw) > 4_000_000:
             raise ValueError('GitHub metadata exceeds the size limit')

@@ -4,12 +4,42 @@ import ManagedUpdatePanel from '../ManagedUpdatePanel.vue'
 import { getUpdateStatus, performUpdate } from '@/api/admin/system'
 
 vi.mock('@/api/admin/system', () => ({ getUpdateStatus: vi.fn(), performUpdate: vi.fn() }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+const locale = vi.hoisted(() => ({ value: 'zh' }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale }) }))
 
 let wrapper: ReturnType<typeof mount> | undefined
 
 beforeEach(() => { vi.useFakeTimers(); vi.resetAllMocks() })
 afterEach(() => { wrapper?.unmount(); wrapper = undefined; vi.useRealTimers() })
+
+describe('Managed release preparation', () => {
+  function show(failed_step?: string, state: 'failed' | 'preparing' = 'failed') {
+    vi.mocked(getUpdateStatus).mockResolvedValue({ state: 'idle', stage: 'idle' })
+    const release = { repository: 'example/gateway', current_revision: '', revision: 'abc',
+      preparation: { state, failed_step, official_version: '1.2.3', url: 'https://github.com/example/gateway/actions/runs/1' } }
+    wrapper = mount(ManagedUpdatePanel, { props: { hasUpdate: true, release } })
+    expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('a').attributes('href')).toBe(release.preparation.url)
+    return wrapper.text()
+  }
+
+  it.each([['zh-CN', 'build', '前端检查或 Docker 镜像构建'], ['en', 'sync', 'integrated with local customizations']])(
+    'explains the failed stage in %s', (language, stage, reason) => {
+      locale.value = language
+      expect(show(stage)).toContain(reason)
+    })
+
+  it.each([undefined, 'private-step-details', '__proto__'])('falls back without exposing %s', stage => {
+    const text = show(stage)
+    expect(text).toContain('managedUpdates.preparation.failed')
+    if (stage) expect(text).not.toContain(stage)
+  })
+
+  it('ignores stale failure details during a retry', () => {
+    locale.value = 'en'
+    expect(show('build', 'preparing')).not.toContain('Docker')
+  })
+})
 
 describe('Managed update completion notifications', () => {
   it('displays historical success without repeatedly refreshing versions on mount', async () => {

@@ -653,6 +653,7 @@ import {
   type RollbackVersionInfo
 } from '@/api/admin/system'
 import { useClipboard } from '@/composables/useClipboard'
+import { useVersionPolling } from '@/composables/useVersionPolling'
 import Icon from '@/components/icons/Icon.vue'
 import ManagedUpdatePanel from '@/components/common/ManagedUpdatePanel.vue'
 
@@ -670,10 +671,10 @@ const authStore = useAuthStore()
 const appStore = useAppStore()
 
 const isAdmin = computed(() => authStore.isAdmin)
+useVersionPolling(isAdmin, () => appStore.fetchVersion(false))
 
 const dropdownOpen = ref(false)
 const dropdownRef = ref<HTMLElement | null>(null)
-let updateCheckTimer: ReturnType<typeof setInterval> | undefined
 
 // Use store's cached version state
 const loading = computed(() => appStore.versionLoading)
@@ -919,15 +920,11 @@ onMounted(() => {
   if (isAdmin.value) {
     // Use cached version if available, otherwise fetch
     appStore.fetchVersion(false)
-    updateCheckTimer = setInterval(() => {
-      if (isAdmin.value && document.visibilityState === 'visible') appStore.fetchVersion(false)
-    }, 60_000)
   }
   document.addEventListener('click', handleClickOutside)
 })
 
 onBeforeUnmount(() => {
-  if (updateCheckTimer) clearInterval(updateCheckTimer)
   document.removeEventListener('click', handleClickOutside)
 })
 </script>

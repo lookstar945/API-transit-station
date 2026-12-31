@@ -29,6 +29,7 @@ export interface ManagedReleaseInfo {
   revision: string
   preparation: {
     state: 'waiting' | 'preparing' | 'ready' | 'failed'
+    failed_step?: string
     official_version: string
     url: string
   }

@@ -83,7 +83,65 @@ def run(args, cwd=STATE, data=None, check=True, timeout=1800):
 
 
 def github(path, method='GET', payload=None):
+    # Leave room for both advisory lookups within the admin proxy's 40s timeout.
+    if path.startswith(f'repos/{REPOSITORY}/actions/'):
+        return API.json(path, method, payload, timeout=4)
     return API.json(path, method, payload)
+
+
+# Never forward arbitrary workflow text or log output to the application.
+RELEASE_STEPS = {
+    'Set up job': 'setup',
+    'Run actions/checkout@v6': 'setup',
+    'Run actions/setup-python@v6': 'setup',
+    'Verify release and deployment contracts': 'verify',
+    'Verify merged release contracts': 'verify',
+    'Install locked frontend dependencies': 'setup',
+    'Synchronize official stable release and preserve custom integrations': 'sync',
+    'Set up Docker Buildx': 'setup',
+    'Check frontend types and managed update behavior': 'build',
+    'Stop repeated build of unchanged failing source': 'build',
+    'Build the exact prepared source': 'build',
+    'Publish complete source and Docker image as one managed release': 'publish',
+}
+
+
+def failed_step(run_id):
+    if type(run_id) is not int or run_id <= 0:
+        return None
+    jobs = github(f'repos/{REPOSITORY}/actions/runs/{run_id}/jobs')['jobs']
+    for job in jobs:
+        for step in job.get('steps', []):
+            if step.get('conclusion') in ('failure', 'timed_out'):
+                return RELEASE_STEPS.get(step.get('name'))
+    return None
+
+
+def preparation_status(official_version, ready):
+    pending = not ready or version_tuple(official_version) > version_tuple(ready['manifest']['version'])
+    result = {'state': 'waiting' if pending else 'ready', 'official_version': official_version,
+              'url': '', 'repository': REPOSITORY}
+    try:
+        runs = github(f'repos/{REPOSITORY}/actions/workflows/sync-upstream.yml/runs?branch=main&per_page=1')['workflow_runs']
+        if not runs:
+            return result
+        run = runs[0]
+        # A scheduled recheck of an already published commit isn't a new release.
+        # A different main commit can still be a same-version custom fix.
+        if not pending and (not run.get('head_sha') or run['head_sha'] == ready['manifest']['commit']):
+            return result
+        result['url'] = run.get('html_url', '')
+        if run.get('status') in ('queued', 'in_progress', 'waiting', 'pending', 'requested'):
+            result['state'] = 'preparing'
+        elif run.get('conclusion') in ('failure', 'cancelled', 'timed_out', 'action_required'):
+            result['state'] = 'failed'
+            stage = failed_step(run.get('id'))
+            if stage:
+                result['failed_step'] = stage
+    except (RuntimeError, OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
+        # Actions access is advisory; never discard a validated release or a known failure.
+        pass
+    return result
 
 
 def latest(force=False):
@@ -119,18 +177,7 @@ def latest(force=False):
             if tag_ref.get('type') != 'commit' or tag_ref.get('sha') != manifest['commit']:
                 raise RuntimeError('Published release tag does not match its source commit')
             ready = {'manifest': manifest, 'assets': assets, 'release': release}
-        runs = github(f'repos/{REPOSITORY}/actions/workflows/sync-upstream.yml/runs?branch=main&per_page=1')['workflow_runs']
-        run_info = runs[0] if runs else {}
-        pending = not ready or version_tuple(official_version) > version_tuple(ready['manifest']['version'])
-        preparation = {'state': 'ready' if ready else 'waiting', 'official_version': official_version,
-                       'url': run_info.get('html_url', ''), 'repository': REPOSITORY}
-        if run_info.get('status') in ('queued', 'in_progress', 'waiting', 'pending', 'requested'):
-            preparation['state'] = 'preparing'
-        elif run_info.get('conclusion') in ('failure', 'cancelled', 'timed_out', 'action_required'):
-            preparation['state'] = 'failed'
-        elif pending:
-            preparation['state'] = 'waiting'
-        CACHE = {'ready': ready, 'preparation': preparation}
+        CACHE = {'ready': ready, 'preparation': preparation_status(official_version, ready)}
         CACHE_TIME = time.monotonic()
         return copy.deepcopy(CACHE)
 

@@ -7,5 +7,10 @@
   "frontend/src/constants/platformCatalog.builtin.json": ["\"runninghub\""],
   "frontend/src/components/layout/AppSidebar.vue": ["/admin/channels/monitor", "/admin/risk-control"],
   "backend/internal/handler/admin/system_handler.go": ["managedUpdateRequest"],
-  "frontend/src/components/common/VersionBadge.vue": ["ManagedUpdatePanel"]
+  "frontend/src/components/common/VersionBadge.vue": ["<ManagedUpdatePanel", "useVersionPolling(isAdmin,"],
+  "frontend/src/composables/useVersionPolling.ts": ["onBeforeUnmount", "clearInterval(timer)"],
+  "backend/cmd/server/wire_gen.go": ["ProvideRunningHubGatewayHandler", "runningHubGatewayHandler,"],
+  "backend/internal/domain/platforms.go": ["ID: PlatformRunningHub"],
+  "backend/internal/service/channel_monitor_checker.go": ["MonitorProviderRunningHub"],
+  "frontend/src/constants/channelMonitor.ts": ["PROVIDER_RUNNINGHUB", "API_MODE_RUNNINGHUB_WORKFLOW"]
 }
